@@ -1,0 +1,6 @@
+{
+  "name": "Carzilla Detailing Studio",
+  "description": "Luxury automotive detailing studio in Doraha, Punjab specializing in Ceramic Coating, Paint Protection Film (PPF), and bespoke car care.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

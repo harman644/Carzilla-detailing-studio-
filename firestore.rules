@@ -1,0 +1,249 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helper primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'harman9991911@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Validation blueprints
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+        'customerName', 'mobileNumber', 'vehicleModel', 'serviceType',
+        'preferredDate', 'message', 'status', 'userId', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'customerName', 'mobileNumber', 'vehicleModel', 'serviceType',
+        'preferredDate', 'message', 'status', 'userId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+      data.mobileNumber is string && data.mobileNumber.size() >= 7 && data.mobileNumber.size() <= 20 &&
+      data.mobileNumber.matches('^[0-9+\\-\\s()]{7,20}$') &&
+      data.vehicleModel is string && data.vehicleModel.size() >= 2 && data.vehicleModel.size() <= 120 &&
+      data.serviceType in ['Car Wash', 'Interior Detailing', 'Exterior Detailing', 'Ceramic Coating', 'PPF', 'Complete Car Detailing', 'Other'] &&
+      data.preferredDate is string && data.preferredDate.size() >= 8 && data.preferredDate.size() <= 20 &&
+      data.preferredDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+      data.message is string && data.message.size() <= 1000 &&
+      data.status in ['pending', 'confirmed', 'in_progress', 'completed', 'cancelled'] &&
+      data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidEnquiry(data) {
+      return data.keys().hasAll(['name', 'contact', 'subject', 'message', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'contact', 'subject', 'message', 'status', 'createdAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.contact is string && data.contact.size() >= 5 && data.contact.size() <= 120 &&
+        data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 120 &&
+        data.message is string && data.message.size() >= 5 && data.message.size() <= 1500 &&
+        data.status in ['new', 'replied', 'archived'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidGalleryItem(data) {
+      return data.keys().hasAll(['title', 'category', 'imageUrl', 'vehicle', 'caption', 'sortOrder', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'category', 'imageUrl', 'vehicle', 'caption', 'sortOrder', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
+        data.category in [
+          'Car Wash', 'Interior Detailing', 'Exterior Detailing',
+          'Ceramic Coating', 'PPF Installation', 'Paint Correction',
+          'Polishing', 'Engine Detailing'
+        ] &&
+        data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 1500 &&
+        data.vehicle is string && data.vehicle.size() >= 2 && data.vehicle.size() <= 100 &&
+        data.caption is string && data.caption.size() <= 400 &&
+        data.sortOrder is number &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInstagramPost(data) {
+      return data.keys().hasAll(['caption', 'imageUrl', 'postUrl', 'serviceTag', 'sortOrder', 'updatedAt']) &&
+        data.keys().hasOnly(['caption', 'imageUrl', 'postUrl', 'serviceTag', 'sortOrder', 'updatedAt']) &&
+        data.caption is string && data.caption.size() >= 2 && data.caption.size() <= 300 &&
+        data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 1500 &&
+        data.postUrl is string && data.postUrl.size() >= 1 && data.postUrl.size() <= 500 &&
+        data.serviceTag is string && data.serviceTag.size() >= 2 && data.serviceTag.size() <= 60 &&
+        data.sortOrder is number &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudioSettings(data) {
+      return data.keys().hasAll(['googleMapsUrl', 'latitude', 'longitude', 'logoUrl', 'updatedAt']) &&
+        data.keys().hasOnly(['googleMapsUrl', 'latitude', 'longitude', 'logoUrl', 'updatedAt']) &&
+        data.googleMapsUrl is string && data.googleMapsUrl.size() >= 10 && data.googleMapsUrl.size() <= 600 &&
+        data.latitude is number && data.longitude is number &&
+        data.logoUrl is string && data.logoUrl.size() <= 1500 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'createdAt']) &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp;
+    }
+
+    // Startup connection check document
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // Bookings collection (PII isolated: public create, admin or owner read, admin update/delete)
+    match /bookings/{bookingId} {
+      allow create: if isValidId(bookingId) &&
+        isValidBooking(incoming()) &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isSignedIn() && incoming().userId == request.auth.uid) ||
+          (!isSignedIn() && incoming().userId == 'guest')
+        );
+
+      allow get: if isValidId(bookingId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().userId == request.auth.uid)
+      );
+
+      allow list: if isAdmin() ||
+        (isSignedIn() && existing().userId == request.auth.uid);
+
+      allow update: if isValidId(bookingId) &&
+        isAdmin() &&
+        isValidBooking(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().userId == existing().userId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'preferredDate', 'message']);
+
+      allow delete: if isValidId(bookingId) && isAdmin();
+    }
+
+    // Contact enquiries collection (PII isolated: public create, admin read/manage)
+    match /enquiries/{enquiryId} {
+      allow create: if isValidId(enquiryId) &&
+        isValidEnquiry(incoming()) &&
+        incoming().status == 'new' &&
+        incoming().createdAt == request.time;
+
+      allow get: if isValidId(enquiryId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow update: if isValidId(enquiryId) &&
+        isAdmin() &&
+        isValidEnquiry(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if isValidId(enquiryId) && isAdmin();
+    }
+
+    // Editable Studio Gallery items (publicly viewable showcase, admin managed)
+    match /gallery_items/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+
+      allow create: if isValidId(itemId) &&
+        isAdmin() &&
+        isValidGalleryItem(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(itemId) &&
+        isAdmin() &&
+        isValidGalleryItem(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'imageUrl', 'vehicle', 'caption', 'sortOrder', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    // Editable Instagram feed showcase (publicly viewable showcase, admin managed)
+    match /instagram_posts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if true;
+
+      allow create: if isValidId(postId) &&
+        isAdmin() &&
+        isValidInstagramPost(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(postId) &&
+        isAdmin() &&
+        isValidInstagramPost(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'caption', 'imageUrl', 'postUrl', 'serviceTag', 'sortOrder', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(postId) && isAdmin();
+    }
+
+    // Studio settings (Maps link, coords, optional custom logo URL)
+    match /studio_settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'public';
+
+      allow create: if isValidId(settingId) &&
+        settingId == 'public' &&
+        isAdmin() &&
+        isValidStudioSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(settingId) &&
+        settingId == 'public' &&
+        isAdmin() &&
+        isValidStudioSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'googleMapsUrl', 'latitude', 'longitude', 'logoUrl', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // Admin membership records
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isSignedIn() && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(adminId) &&
+        isAdmin() &&
+        isValidAdminUser(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+  }
+}
